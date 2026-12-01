@@ -130,10 +130,14 @@ print(f"Nombre de paires requête / document : {nb_paires}")
 # Proportion de documents pertinents par requête
 prop_pos = [sum(cands.values()) / len(cands) for cands in qrels_valid.values()]
 nb_cands = [len(cands) for cands in qrels_valid.values()]
-print(f"Candidats par requête : moyenne {np.mean(nb_cands):.1f} (min {min(nb_cands)}, max {max(nb_cands)})")
-print(f"Proportion de pertinents par requête : moyenne {np.mean(prop_pos):.2%} "
-      f"(min {min(prop_pos):.2%}, max {max(prop_pos):.2%})")
-print(f"Proportion de non pertinents par requête : moyenne {1 - np.mean(prop_pos):.2%}")
+
+print("Nombre moyen de candidats par requête :", np.mean(nb_cands))
+print("Nombre minimum de candidats :", min(nb_cands))
+print("Nombre maximum de candidats :", max(nb_cands))
+print("Proportion moyenne de pertinents :", np.mean(prop_pos))
+print("Proportion minimale de pertinents :", min(prop_pos))
+print("Proportion maximale de pertinents :", max(prop_pos))
+print("Proportion moyenne de non pertinents :", 1 - np.mean(prop_pos))
 
 q_id = next(iter(qrels_valid))
 print("Champs d'une requête :", queries[q_id].keys())
@@ -150,3 +154,14 @@ for d in positifs[:3]:
 print("Candidats NÉGATIFS :")
 for d in negatifs[:3]:
     print("  -", corpus[d]['title'])
+
+# Partie 2 premier encodage Colombe
+
+doc_ids = list(corpus.keys())
+titres = [corpus[d]['title'] for d in doc_ids]
+
+print("Nombre de titres :", len(titres))
+print("Premier titre :", titres[0])
+
+# on crée le vectoriseur avec ses paramètres par défaut comme dit dans la consigne
+Vectoriseur = CountVectorizer()
