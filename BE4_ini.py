@@ -165,3 +165,37 @@ print("Premier titre :", titres[0])
 
 # on crée le vectoriseur avec ses paramètres par défaut comme dit dans la consigne
 Vectoriseur = CountVectorizer()
+Vectoriseur.fit(titres)
+vocab = Vectoriseur.get_feature_names_out()
+
+
+# on obtient les mots présents dans les titres des articles
+# on obtient que des nombres qui doivent être rangés les premiers si on affiche de 0 à 20, 
+# donc on regarde 1980 à 2000. On obtient bien les mots qui commencent par b et on voit que certains sont rares comme basmati.
+print("Taille du vocabulaire :", len(vocab))
+print("Quelques mots du vocabulaire :", vocab[1980:2000])
+
+
+#on veut avoir les mots les plus répétés donc on construit la matrice qui compte les occurences
+#25 657 lignes, une par document ;
+#20 075 colonnes, une par mot du vocabulaire ;au format csr_matrix, c'est-à-dire une matrice creuse.
+# on veut une matrice creuse car elle est très peu remplie (la plupart des valeurs sont nulles) 
+# donc on stocke uniquement les non nulles
+
+X = Vectoriseur.transform(titres)
+
+print("Dimensions de la matrice :", X.shape)
+#print("Type de la matrice :", type(X))
+
+
+# l'IA nous propose ce test pour vérifier le taux de remplissage de la matrice creuse: on obtient 0,04654 
+print("Nombre de cases non nulles :", X.nnz)
+print("Taux de remplissage :", X.nnz / (X.shape[0] * X.shape[1]))
+
+#on affiche le premier vecteur: en fait pas vraiment lisible
+print("Titre :", titres[0])
+print("Vecteur :", X[0])
+
+for i in range(3):
+    print("Titre :", titres[i])
+    print(print_feats(X[i], vocab))
