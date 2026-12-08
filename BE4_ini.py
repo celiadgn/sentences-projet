@@ -199,3 +199,9 @@ print("Vecteur :", X[0])
 for i in range(3):
     print("Titre :", titres[i])
     print(print_feats(X[i], vocab))
+
+
+print(queries[q_id]['metadata'])
+print(corpus[doc_ids[0]]['metadata'])
+
+
