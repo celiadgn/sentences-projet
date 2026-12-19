@@ -15,7 +15,7 @@ Fichiers attendus, à côté de ce script :
         corpus.jsonl
         queries.jsonl
         valid.tsv
-        test_final.tsv           (paires du jeu de test, colonne score à prédire)
+        sample_submission.csv    (modèle de soumission Kaggle : RowId, query-id, corpus-id, score)
     embeddings/                  (facultatif : recalculés automatiquement s'ils manquent)
         emb_corpus.npy           embeddings all-MiniLM-L6-v2 des articles (titre + résumé)
         emb_queries.npy          embeddings all-MiniLM-L6-v2 des requêtes (titre)
@@ -903,19 +903,20 @@ plt.close()
 
 
 # %% 11. Prédictions sur le jeu de test (Kaggle)
-# test_final.tsv : 300 requêtes (absentes de valid.tsv), ~30 candidats chacune.
+# sample_submission.csv : modèle de soumission fourni sur Kaggle (colonnes RowId, query-id, corpus-id, score),
+# avec les 8 978 paires du jeu de test (300 requêtes absentes de valid.tsv, ~30 candidats chacune).
 # Comme dans valid.tsv, la colonne score vaut 1 (pertinent) ou 0 (non pertinent) :
 # pour chaque requête, les 5 candidats les mieux classés par le moteur valent 1, les autres 0.
 # On écrit un fichier par moteur dans results/ ; le fichier soumis sur Kaggle est pred_final.csv.
-FICHIER_TEST = os.path.join(DATA_DIR, "test_final.tsv")
+FICHIER_MODELE = os.path.join(DATA_DIR, "sample_submission.csv")
 
-test = pd.read_csv(FICHIER_TEST, sep="\t", dtype=str)
-print(test["query-id"].nunique(), "requêtes de test,", len(test), "paires")
+modele_soumission = pd.read_csv(FICHIER_MODELE, dtype=str)
+print(modele_soumission["query-id"].nunique(), "requêtes de test,", len(modele_soumission), "paires")
 
 def predire_test(score_fn, k=5):
-    """Renvoie le fichier de test avec la colonne score remplie par des 0 et des 1."""
+    """Renvoie le modèle de soumission avec la colonne score remplie par des 0 et des 1."""
     etiquettes = {}
-    for q_id, groupe in test.groupby("query-id", sort=False):
+    for q_id, groupe in modele_soumission.groupby("query-id", sort=False):
         candidats = list(groupe["corpus-id"])
         scores = np.array(score_fn(q_id, candidats))
         ordre = np.argsort(-scores, kind="stable")
@@ -926,11 +927,11 @@ def predire_test(score_fn, k=5):
             else:
                 etiquettes[(q_id, c)] = 0
 
-    predictions = test.copy()
+    predictions = modele_soumission.copy()
     scores_test = []
-    for q_id, c in zip(test["query-id"], test["corpus-id"]):
+    for q_id, c in zip(modele_soumission["query-id"], modele_soumission["corpus-id"]):
         scores_test.append(etiquettes[(q_id, c)])
-    predictions["score"] = scores_test         # même ordre de lignes que test_final.tsv
+    predictions["score"] = scores_test         # même RowId et même ordre de lignes que sample_submission.csv
     return predictions
 
 moteurs_test = [
