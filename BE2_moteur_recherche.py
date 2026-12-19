@@ -15,6 +15,7 @@ Fichiers attendus, à côté de ce script :
         corpus.jsonl
         queries.jsonl
         valid.tsv
+        test_final.tsv           (paires du jeu de test, colonne score à prédire)
     embeddings/                  (facultatif : recalculés automatiquement s'ils manquent)
         emb_corpus.npy           embeddings all-MiniLM-L6-v2 des articles (titre + résumé)
         emb_queries.npy          embeddings all-MiniLM-L6-v2 des requêtes (titre)
@@ -22,13 +23,13 @@ Fichiers attendus, à côté de ce script :
     Stop-words-en.txt            (facultatif : liste de mots-outils du cours, sinon celle de gensim)
 
 Fichiers créés par le script : embeddings/ (si absents), models/ (modèle LDA),
-results/ (figures), lda_pyldavis.html, soumission_kaggle.csv
+results/ (figures et prédictions sur le jeu de test, un fichier csv par moteur)
 
 Bibliothèques : numpy, pandas, matplotlib, scikit-learn, networkx, scipy,
-                sentence-transformers, gensim (pyLDAvis facultatif)
+                sentence-transformers, gensim
 
 Code repris des supports du cours (J. Velcin) :
-    - BE_CS2.ipynb (sujet)          : imports, print_feats, display_side_by_side
+    - BE_CS2.ipynb (sujet)          : imports, print_feats
     - TD1_M2_HN (sac de mots)       : CountVectorizer, TfidfVectorizer, cosinus
     - Mistral (embeddings + RAG)    : similarité cosinus entre plongements, sauvegarde des vecteurs
     - topic_model_gensim.ipynb      : toute la partie LDA (section 6)
@@ -53,13 +54,8 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # For embeddings and similarity computation
-try:
-    from sentence_transformers import SentenceTransformer
-    from sklearn.metrics.pairwise import cosine_similarity
-    print("Required libraries imported successfully!")
-except ImportError as e:
-    print(f"Missing library: {e}")
-    print("Please install with: pip install sentence-transformers scikit-learn networkx")
+from sentence_transformers import SentenceTransformer
+from sklearn.metrics.pairwise import cosine_similarity
 
 np.random.seed(42)
 
@@ -67,14 +63,6 @@ from scipy.sparse import find, csr_matrix
 import matplotlib.pyplot as plt
 import pandas as pd
 from scipy.linalg import norm
-
-# [CORRECTION] le sujet importe HTML depuis IPython.core.display, qui n'existe que sous Jupyter.
-# Dans un fichier .py lancé hors Jupyter, on remplace display par print.
-try:
-    from IPython.display import HTML, display
-except ImportError:
-    HTML = None
-    display = print
 
 # des options permettent de limiter (ou non) le nombre de lignes/colonnes affichées
 # par exemple :
@@ -92,21 +80,6 @@ def print_feats(v, features, top_n = 30):
     feats = [(ids[i], values[i], features[ids[i]]) for i in range(len(list(ids)))]
     top_feats = sorted(feats, key=lambda x: x[1], reverse=True)[0:top_n]
     return pd.DataFrame({"word" : [t[2] for t in top_feats], "value": [t[1] for t in top_feats]})
-
-# fonction qui permet d'afficher plusieurs tables pandas côte à côte (c'est cadeau)
-def display_side_by_side(dfs:list, captions:list):
-    """Display tables side by side to save vertical space
-    Input:
-        dfs: list of pandas.DataFrame
-        captions: list of table captions
-    """
-    output = ""
-    combined = dict(zip(captions, dfs))
-    for caption, df in combined.items():
-        output += df.style.set_table_attributes("style='display:inline'").set_caption(caption)._repr_html_()
-        output += "&emsp;"
-        #output += "\xa0\xa0\xa0"
-    display(HTML(output))
 
 
 # %% 1. Chargement et prise en main des données
@@ -228,9 +201,8 @@ X = Vectoriseur.transform(titres)
 print("Dimensions de la matrice :", X.shape)
 
 
-# l'IA nous propose ce test pour vérifier le taux de remplissage de la matrice creuse
-# [CORRECTION] on obtient 0,000465 soit 0,0465 % de cases non nulles (et non 0,04654) :
-# 239 746 cases non nulles sur 25 657 x 20 075
+# taux de remplissage de la matrice creuse : on obtient 0,000465 soit 0,0465 % de cases non nulles
+# (239 746 cases non nulles sur 25 657 x 20 075)
 print("Taux de remplissage :", X.nnz / (X.shape[0] * X.shape[1]))
 
 #on affiche le premier vecteur: en fait pas vraiment lisible
@@ -284,7 +256,7 @@ requete = ["I want to learn about machine learning and data science."]
 requete_vect = Vectoriseur.transform(requete)
 #print(print_feats(requete_vect[0], vocab))
 
-# [CORRECTION] on calcule les 25 657 cosinus en un seul appel au lieu d'une boucle (même résultat, plus rapide)
+# on calcule les 25 657 cosinus en un seul appel (plus rapide qu'une boucle sur les documents)
 scores = cosine_similarity(requete_vect, X)[0]
 ordre = np.argsort(-scores)
 
@@ -533,33 +505,39 @@ for nom, fn in moteurs.items():
     auc_par_requete[nom] = liste_auc
 
 resultats_eval = pd.DataFrame(tableau)
-display(resultats_eval.round(4))
+print(resultats_eval.round(4))
 
-# ---------- Visualisations ----------
-fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-
+# ---------- Visualisations (une figure par graphique) ----------
 # (a) Courbe ROC pour une requête exemple
 q_ex = exemples[0]
 cands = list(qrels_valid[q_ex].keys())
 y_ex = np.array([qrels_valid[q_ex][d] for d in cands])
+
+styles = ["-", "--", "-"]       # TF-IDF en pointillés : sa courbe se superpose souvent à celle de TF
+plt.figure(figsize=(6, 5))
+i = 0
 for nom, fn in moteurs.items():
     s_ex = fn(q_ex, cands)
     fpr, tpr, _ = roc_curve(y_ex, s_ex)
-    axes[0].plot(fpr, tpr, label=f"{nom} (AUC={roc_auc_score(y_ex, s_ex):.2f})")
-axes[0].plot([0, 1], [0, 1], "k--", alpha=0.4, label="hasard")
-axes[0].set_xlabel("Taux de faux positifs")
-axes[0].set_ylabel("Taux de vrais positifs")
-axes[0].set_title(f"Courbe ROC – requête : {queries[q_ex]['text'][:50]}...")
-axes[0].legend(fontsize=8)
+    plt.plot(fpr, tpr, linewidth=2, linestyle=styles[i], label=f"{nom} (AUC={roc_auc_score(y_ex, s_ex):.2f})")
+    i = i + 1
+plt.plot([0, 1], [0, 1], "k--", alpha=0.4, label="hasard")
+plt.xlabel("Taux de faux positifs")
+plt.ylabel("Taux de vrais positifs")
+plt.title("Courbe ROC pour une requête exemple")
+plt.legend(loc="lower right")
+plt.tight_layout()
+plt.savefig(os.path.join(DOSSIER, "results", "roc_exemple.png"), dpi=300)
+plt.close()
 
-# (b) Distribution de l'AUC par requête
+# (b) Distribution de l'AUC par requête (histogrammes en contour pour qu'ils restent lisibles)
+plt.figure(figsize=(7, 5))
 for nom in moteurs:
-    axes[1].hist(auc_par_requete[nom], bins=20, range=(0, 1), alpha=0.5, label=nom)
-axes[1].set_xlabel("AUC par requête")
-axes[1].set_ylabel("Nombre de requêtes")
-axes[1].set_title("Distribution de l'AUC sur les requêtes de valid.tsv")
-axes[1].legend(fontsize=8)
-
+    plt.hist(auc_par_requete[nom], bins=20, range=(0, 1), histtype="step", linewidth=2, label=nom)
+plt.xlabel("AUC par requête")
+plt.ylabel("Nombre de requêtes")
+plt.title("Distribution de l'AUC sur les requêtes de valid.tsv")
+plt.legend(loc="upper left")
 plt.tight_layout()
 plt.savefig(os.path.join(DOSSIER, "results", "auc_distribution.png"), dpi=300)
 plt.close()
@@ -663,11 +641,13 @@ def get_main_topic(ldamodel, corpus):
 
 df_dominant_topic = get_main_topic(ldamodel, bow_corpus)
 
-plt.figure(figsize=(8, 3))
+plt.figure(figsize=(8, 3.5))
 plt.bar(range(ntopics), np.bincount(df_dominant_topic, minlength=ntopics))
+plt.xticks(range(ntopics))
 plt.xlabel("Thème principal")
 plt.ylabel("Nombre d'articles")
 plt.title("Nombre d'articles par thème principal (LDA)")
+plt.tight_layout()
 plt.savefig(os.path.join(DOSSIER, "results", "dominant_topics.png"), dpi=300)
 plt.close()
 
@@ -688,16 +668,6 @@ for q, cands in qrels_valid.items():
         else:
             meme_theme_neg.append(meme)
 print(f"Même thème principal : {np.mean(meme_theme_pos):.1%} des positifs, {np.mean(meme_theme_neg):.1%} des négatifs")
-
-# Visualisation avec pyLDAvis (cours) : enregistrée dans un fichier html à ouvrir dans un navigateur
-try:
-    import pyLDAvis
-    import pyLDAvis.gensim_models as gensimvis
-    lda_viz = gensimvis.prepare(ldamodel, gensim.matutils.corpus2csc(bow_corpus), dictionary=ldamodel.id2word)
-    pyLDAvis.save_html(lda_viz, os.path.join(DOSSIER, "lda_pyldavis.html"))
-    print("Visualisation enregistrée dans lda_pyldavis.html")
-except ImportError:
-    print("pyLDAvis non installé : visualisation ignorée")
 
 
 # %% 7. Construction du graphe de citations
@@ -761,6 +731,7 @@ plt.xlabel("Degré entrant (nombre de citations)")
 plt.ylabel("Nombre d'articles")
 plt.title("Distribution des degrés entrants")
 plt.grid(alpha=0.3)
+plt.tight_layout()
 plt.savefig(os.path.join(DOSSIER, "results", "deg_in_distribution.png"), dpi=300)
 plt.close()
 
@@ -789,7 +760,7 @@ tableau_centralite["Top degré entrant"] = [titre(u)[:55] for u in top_k(central
 tableau_centralite["Top PageRank"] = [titre(u)[:55] for u in top_k(pagerank)]
 if autorites is not None:
     tableau_centralite["Top autorité HITS"] = [titre(u)[:55] for u in top_k(autorites)]
-display(tableau_centralite)
+print(tableau_centralite)
 
 # Comparaison simple des classements : nombre d'articles communs aux top 100
 top_degre = set(top_k(centralite_degre, 100))
@@ -895,52 +866,82 @@ for nom, fn in moteurs_structure.items():
 
 # Tableau récapitulatif : moteurs de la section 5 + moteurs utilisant la structure
 recap = pd.DataFrame(tableau)
-display(recap.round(4))
+print(recap.round(4))
 
-# ---------- Graphiques pour le rapport ----------
-fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-
-axes[0].plot(alphas, auc_alpha, "o-")
-axes[0].set_xlabel("alpha (poids des voisins)")
-axes[0].set_ylabel("AUC moyenne")
-axes[0].set_title("Effet de la moyenne sur les voisins")
-axes[0].grid(alpha=0.3)
-
-recap[["AUC", "P@5", "R@5", "F@5"]].plot.barh(ax=axes[1])
-axes[1].set_xlim(0, 1)
-axes[1].set_title("Comparaison des moteurs (valid.tsv)")
-axes[1].invert_yaxis()
-
-axes[2].boxplot([auc_par_requete[nom] for nom in recap.index], vert=False)
-axes[2].set_yticks(range(1, len(recap) + 1))
-axes[2].set_yticklabels([nom[:35] for nom in recap.index])
-axes[2].set_xlabel("AUC par requête")
-axes[2].set_title("Dispersion de l'AUC selon les requêtes")
-axes[2].invert_yaxis()
-
+# ---------- Graphiques pour le rapport (une figure par graphique) ----------
+# (a) Effet du poids alpha
+plt.figure(figsize=(6, 4))
+plt.plot(alphas, auc_alpha, "o-")
+plt.xlabel("alpha (poids des voisins)")
+plt.ylabel("AUC moyenne")
+plt.title("Effet de la moyenne sur les voisins")
+plt.grid(alpha=0.3)
 plt.tight_layout()
-plt.savefig(os.path.join(DOSSIER, "results", "moteurs_structure.png"), dpi=300)
+plt.savefig(os.path.join(DOSSIER, "results", "effet_alpha.png"), dpi=300)
+plt.close()
+
+# (b) Comparaison des moteurs sur les 4 mesures
+ax = recap[["AUC", "P@5", "R@5", "F@5"]].plot.barh(figsize=(9, 5))
+ax.set_xlim(0, 1)
+ax.set_title("Comparaison des moteurs (valid.tsv)")
+ax.invert_yaxis()
+ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=4)   # légende sous le graphique
+plt.tight_layout()
+plt.savefig(os.path.join(DOSSIER, "results", "comparaison_moteurs.png"), dpi=300)
+plt.close()
+
+# (c) Dispersion de l'AUC selon les requêtes
+plt.figure(figsize=(9, 5))
+plt.boxplot([auc_par_requete[nom] for nom in recap.index], vert=False)
+plt.yticks(range(1, len(recap) + 1), list(recap.index))
+plt.gca().invert_yaxis()
+plt.xlabel("AUC par requête")
+plt.title("Dispersion de l'AUC selon les requêtes (valid.tsv)")
+plt.tight_layout()
+plt.savefig(os.path.join(DOSSIER, "results", "dispersion_auc.png"), dpi=300)
 plt.close()
 
 
 # %% 11. Prédictions sur le jeu de test (Kaggle)
-# [EN ATTENTE] nom du fichier de test et format de soumission à confirmer
+# test_final.tsv : 300 requêtes (absentes de valid.tsv), ~30 candidats chacune.
+# Comme dans valid.tsv, la colonne score vaut 1 (pertinent) ou 0 (non pertinent) :
+# pour chaque requête, les 5 candidats les mieux classés par le moteur valent 1, les autres 0.
+# On écrit un fichier par moteur dans results/ ; le fichier soumis sur Kaggle est pred_final.csv.
 FICHIER_TEST = os.path.join(DATA_DIR, "test_final.tsv")
 
-if os.path.exists(FICHIER_TEST):
-    test = pd.read_csv(FICHIER_TEST, sep="\t", dtype=str)
-    test.columns = ["query-id", "corpus-id"] + list(test.columns[2:])
-    print(test["query-id"].nunique(), "requêtes de test,", len(test), "paires")
+test = pd.read_csv(FICHIER_TEST, sep="\t", dtype=str)
+print(test["query-id"].nunique(), "requêtes de test,", len(test), "paires")
 
-    lignes_soumission = []
+def predire_test(score_fn, k=5):
+    """Renvoie le fichier de test avec la colonne score remplie par des 0 et des 1."""
+    etiquettes = {}
     for q_id, groupe in test.groupby("query-id", sort=False):
         candidats = list(groupe["corpus-id"])
-        scores = score_final(q_id, candidats)
-        for c, s in zip(candidats, scores):
-            lignes_soumission.append((q_id, c, float(s)))
+        scores = np.array(score_fn(q_id, candidats))
+        ordre = np.argsort(-scores, kind="stable")
+        for rang in range(len(ordre)):
+            c = candidats[ordre[rang]]
+            if rang < k:
+                etiquettes[(q_id, c)] = 1
+            else:
+                etiquettes[(q_id, c)] = 0
 
-    soumission = pd.DataFrame(lignes_soumission, columns=["query-id", "corpus-id", "score"])
-    soumission.to_csv(os.path.join(DOSSIER, "soumission_kaggle.csv"), index=False)
-    print("Fichier écrit : soumission_kaggle.csv")
-else:
-    print("Fichier de test introuvable :", FICHIER_TEST)
+    predictions = test.copy()
+    scores_test = []
+    for q_id, c in zip(test["query-id"], test["corpus-id"]):
+        scores_test.append(etiquettes[(q_id, c)])
+    predictions["score"] = scores_test         # même ordre de lignes que test_final.tsv
+    return predictions
+
+moteurs_test = [
+    ("pred_creux_tf.csv", moteurs["Creux TF"]),
+    ("pred_creux_tfidf.csv", moteurs["Creux TF-IDF"]),
+    ("pred_dense.csv", scores_dense),
+    ("pred_lien_direct.csv", score_lien_direct),
+    ("pred_dense_voisins.csv", score_voisins),
+    ("pred_final.csv", score_final),
+]
+for fichier, fn in moteurs_test:
+    predictions = predire_test(fn)
+    predictions.to_csv(os.path.join(DOSSIER, "results", fichier), index=False)
+    print("Fichier écrit : results/" + fichier)
